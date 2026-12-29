@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "hcn_network.h"
+#include "netgate.h"
 #include "api_json.h"
 #include "ui.h"
 #include <limits.h>
@@ -106,6 +107,13 @@ static const GUID APPSANDBOX_EXTERNAL_GUID = {
     0xA5B01234, 0x5678, 0x9ABC,
     { 0xDE, 0xF0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x88 }
 };
+
+/* Same setup WSL uses for its filtered NAT. */
+enum { HNS_ENABLE_DNS = 1, HNS_ENABLE_NONPERSISTENT = 8, HNS_ENABLE_FIREWALL = 256 };
+#define ASB_FW_NETWORK_FLAGS (HNS_ENABLE_DNS | HNS_ENABLE_NONPERSISTENT | HNS_ENABLE_FIREWALL)
+#define ASB_FW_ENDPOINT_POLICY \
+    L",\"Policies\":[{\"Type\":\"PortName\",\"Settings\":{\"Name\":\"\"}},{\"Type\":\"Firewall\",\"Settings\":{" \
+    L"\"VmCreatorId\":\"%s\",\"PolicyFlags\":0}}]"
 
 static const wchar_t switch_prefix[] = L"switch:";
 static const wchar_t network_query[] = L"{\"SchemaVersion\":{\"Major\":2,\"Minor\":0}}";
@@ -358,6 +366,8 @@ static int collect_inuse_subnets(SubnetInfo *out, int cap)
     }
     for (a = buf; a && n < cap; a = a->Next) {
         PIP_ADAPTER_UNICAST_ADDRESS u;
+        /* Windows can be slow to remove the last run's adapter. */
+        if (a->FriendlyName && !wcscmp(a->FriendlyName, HCN_NAT_ADAPTER)) continue;
         for (u = a->FirstUnicastAddress; u && n < cap; u = u->Next) {
             SOCKADDR_IN *sin;
             if (!u->Address.lpSockaddr) continue;
@@ -423,6 +433,11 @@ HRESULT hcn_create_nat_network(GUID *network_id)
     if (!g_hcn_dll || !pfnCreateNet)
         return E_NOT_VALID_STATE;
 
+    if (!netgate_wait_until_secure()) {
+        ui_log(L"Error: the firewall isn't running, so NAT won't work. Set Network to None to start the VM without it.");
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DISABLED_BY_POLICY);
+    }
+
     *network_id = APPSANDBOX_NAT_GUID;
 
     AcquireSRWLockExclusive(&g_network_lock);
@@ -437,20 +452,20 @@ HRESULT hcn_create_nat_network(GUID *network_id)
 
     swprintf_s(settings, 1024,
         L"{"
-        L"\"SchemaVersion\":{\"Major\":2,\"Minor\":0},"
         L"\"Name\":\"AppSandboxNAT\","
-        L"\"Type\":\"NAT\","
-        L"\"Ipams\":[{"
-            L"\"Type\":\"Static\","
-            L"\"Subnets\":[{"
-                L"\"IpAddressPrefix\":\"%S.0/24\","
-                L"\"Routes\":[{\"NextHop\":\"%S.1\",\"DestinationPrefix\":\"0.0.0.0/0\"}]"
-            L"}]"
+        L"\"Type\":\"ICS\","
+        L"\"IsolateSwitch\":true,"
+        L"\"Flags\":%d,"
+        L"\"Subnets\":[{"
+            L"\"AddressPrefix\":\"%S.0/24\","
+            L"\"GatewayAddress\":\"%S.1\","
+            L"\"IpSubnets\":[{\"IpAddressPrefix\":\"%S.0/24\"}]"
         L"}]"
         L"}",
-        g_nat_base, g_nat_base);
+        ASB_FW_NETWORK_FLAGS, g_nat_base, g_nat_base, g_nat_base);
 
     hr = pfnCreateNet(network_id, settings, &network, &error_record);
+    if (SUCCEEDED(hr)) netgate_network_created();
 
     if (error_record) {
         if (FAILED(hr)) ui_log(L"HCN NAT error: %s", error_record);
@@ -578,7 +593,8 @@ static BOOL valid_mac_address(const wchar_t *address)
 
 HRESULT hcn_create_endpoint(const GUID *network_id, GUID *endpoint_id,
                             wchar_t *endpoint_guid_str, size_t str_len,
-                            const char *nat_ip, const wchar_t *mac_address)
+                            const char *nat_ip, const wchar_t *mac_address,
+                            const wchar_t *creator)
 {
     wchar_t net_guid_str[64];
     wchar_t ep_guid_str[64];
@@ -592,6 +608,8 @@ HRESULT hcn_create_endpoint(const GUID *network_id, GUID *endpoint_id,
     if (!g_hcn_dll || !pfnCreateEp || !pfnOpenNet)
         return E_NOT_VALID_STATE;
     if (!mac_address || !valid_mac_address(mac_address))
+        return E_INVALIDARG;
+    if (IsEqualGUID(network_id, &APPSANDBOX_NAT_GUID) && (!creator || !creator[0]))
         return E_INVALIDARG;
     swprintf_s(mac_settings, ARRAYSIZE(mac_settings), L",\"MacAddress\":\"%s\"", mac_address);
 
@@ -626,18 +644,20 @@ HRESULT hcn_create_endpoint(const GUID *network_id, GUID *endpoint_id,
     if (IsEqualGUID(network_id, &APPSANDBOX_NAT_GUID) && nat_ip && nat_ip[0]) {
         swprintf_s(settings, 1024,
             L"{"
-            L"\"SchemaVersion\":{\"Major\":2,\"Minor\":0},"
+            L"\"SchemaVersion\":{\"Major\":2,\"Minor\":16},"
             L"\"HostComputeNetwork\":\"%s\","
-            L"\"IpConfigurations\":[{\"IpAddress\":\"%S\",\"PrefixLength\":24}]"
-            L"%s}", net_guid_str, nat_ip, mac_settings);
+            L"\"IpConfigurations\":[{\"IpAddress\":\"%S\"}]"
+            ASB_FW_ENDPOINT_POLICY
+            L"%s}", net_guid_str, nat_ip, creator, mac_settings);
     } else if (IsEqualGUID(network_id, &APPSANDBOX_NAT_GUID)) {
         hcn_nat_subnet_base();
         swprintf_s(settings, 1024,
             L"{"
-            L"\"SchemaVersion\":{\"Major\":2,\"Minor\":0},"
+            L"\"SchemaVersion\":{\"Major\":2,\"Minor\":16},"
             L"\"HostComputeNetwork\":\"%s\","
-            L"\"IpConfigurations\":[{\"IpAddress\":\"%S.2\",\"PrefixLength\":24}]"
-            L"%s}", net_guid_str, g_nat_base, mac_settings);
+            L"\"IpConfigurations\":[{\"IpAddress\":\"%S.2\"}]"
+            ASB_FW_ENDPOINT_POLICY
+            L"%s}", net_guid_str, g_nat_base, creator, mac_settings);
     } else {
         /* Internal (ICS DHCP) or External (LAN DHCP) - no static IP */
         swprintf_s(settings, 1024,

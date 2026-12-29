@@ -670,6 +670,11 @@ static BOOL clip_reader_recv_file_data(VmClipboard clip, SOCKET s, const ClipHea
                     clip_file_writer_abort(&file);
                     return FALSE;
                 }
+                if (!clip->sharing_enabled || clip->reader_generation != clip->sharing_generation) {
+                    clip_log(clip, L"CLIP-R: File copy cancelled (sharing disabled).");
+                    clip_file_writer_abort(&file);
+                    return FALSE;
+                }
                 if (!clip_file_writer_write(&file, to_read)) {
                     clip_log(clip, L"CLIP-R: File write failed (%lu).", GetLastError());
                     clip_file_writer_abort(&file);

@@ -774,7 +774,7 @@ static void idd_display_settings_load_or_create(VmDisplayIdd *d)
     int value;
 
     d->transmit_hotkeys = FALSE;
-    d->share_clipboard = TRUE;
+    d->share_clipboard = FALSE;
     d->match_window_preferred = TRUE;
     d->fullscreen_hint = TRUE;
     if (!d->vhdx_path[0]) return;
@@ -3802,6 +3802,29 @@ static DWORD WINAPI idd_window_thread_proc(LPVOID param)
  * Window procedure
  * ================================================================== */
 
+static BOOL idd_join_thread_timeout(HANDLE thread, DWORD timeout)
+{
+    ULONGLONG end = GetTickCount64() + timeout;
+    for (;;) {
+        ULONGLONG now = GetTickCount64();
+        DWORD wait = MsgWaitForMultipleObjects(1, &thread, FALSE,
+            now < end ? (DWORD)(end - now) : 0, QS_SENDMESSAGE);
+        MSG msg;
+        if (wait != WAIT_OBJECT_0 + 1) return wait == WAIT_OBJECT_0;
+        PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE);
+        if (GetTickCount64() >= end) return WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
+    }
+}
+
+static BOOL idd_close_before_power_off(VmDisplayIdd *d)
+{
+    VmInstance *vm = d->stop ? NULL : asb_find_vm_by_id(d->vm_id);
+    if (!vm || !vm->shutdown_requested) return FALSE;
+    ui_log(L"IDD: closing the display of \"%s\" before it shuts down.", vm->name);
+    vm_display_idd_request_close(d);
+    return TRUE;
+}
+
 static void idd_join_thread(HANDLE thread)
 {
     while (MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1) {
@@ -4737,6 +4760,7 @@ static LRESULT CALLBACK idd_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (d->grid_dragging) idd_move_grid_preview(d);
             if (d->size_update_pending && !d->input_sizing && !IsIconic(hwnd))
                 idd_update_display_size(d, FALSE);
+            if (idd_close_before_power_off(d)) return 0;
             idd_poll_mouse_position(d);
             {
                 UINT size = (UINT)InterlockedCompareExchange(&d->rendered_size, 0, 0);
@@ -5097,7 +5121,11 @@ void vm_display_idd_destroy(VmDisplayIdd *display)
 
     /* Wait for window thread (pumping messages to stay responsive) */
     if (display->window_thread) {
-        idd_join_thread(display->window_thread);
+        if (!idd_join_thread_timeout(display->window_thread, 10000)) {
+            ui_log(L"IDD: the display didn't close in time. "
+                   L"Restart the PC if VMs stop working.");
+            return;
+        }
         CloseHandle(display->window_thread);
     }
 

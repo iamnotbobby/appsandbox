@@ -534,7 +534,7 @@ function updateDiskSpaceInfo() {
     document.getElementById('host-hdd').textContent =
         'Free: ' + free + ' | VMs allocated: ' + lastHostInfo.vmHddGb + ' GB';
     document.getElementById('disk-location-space').textContent = 'Free: ' + free;
-    document.getElementById('btn-disk-location').title = 'HDD Location: ' + path;
+    document.getElementById('btn-disk-location').title = 'Disk location: ' + path;
 }
 
 function refreshDiskSpaceInfo(keepPrevious) {
@@ -1307,6 +1307,7 @@ function updateSpecs(entry, vm) {
     spec('disk', vm.hddGb + ' GB', 'Virtual disk size');
     spec('gpu', gpu, 'GPU: ' + gpu);
     spec('network', netNames[vm.networkMode] || 'None', 'Network mode');
+    addNetSelect(specs.lastElementChild, vm);
 }
 
 function updateRow(entry, vm, snapshotLabel) {
@@ -1359,6 +1360,7 @@ function updateRow(entry, vm, snapshotLabel) {
             'Open SSH terminal on localhost:' + vm.sshPort + (vm.sshState === 4 ? ' (key deployed)' : '');
         actions.appendChild(vmAction('ssh', 'SSH', sshReady, function() { sendCmd('sshConnect', {vmId: vm.id}); }, title));
     }
+    addInspectButton(actions, vm);
     actions.append(
         vmAction('shutdown', 'Shutdown', vm.running && !busy, function() { sendCmd('shutdownVm', {vmId: vm.id}); }, 'Shut down gracefully'),
         vmAction('stop', vm.isTemplate ? 'Cancel Template Build' : 'Force Stop', vm.running && !busy, function() { onStopVm(vmIndexById(vm.id)); }, 'Force stop immediately')
@@ -2646,7 +2648,7 @@ function takeSnapshot() {
     if (!context) return;
     showModal('New Snapshot', 'Create a new snapshot of the base disk. Snapshots are frozen points in time that you can create independent branches from.', 'Create', {
         confirmClass: 'primary',
-        input: { label: 'Snapshot name:', value: 'Snapshot ' + ((context.vm.snapshots || []).length + 1) }
+        input: { label: 'Snapshot name', value: 'Snapshot ' + ((context.vm.snapshots || []).length + 1) }
     }).then(function(result) {
         if (result === false) return;
         var idx = snapshotActionIndex(context);
@@ -2662,7 +2664,7 @@ function renameSnapshot() {
     if (!target) return;
     showModal('Rename', 'Enter a new name:', 'Rename', {
         confirmClass: 'primary',
-        input: { label: 'Name:', value: target.name || '' }
+        input: { label: 'Name', value: target.name || '' }
     }).then(function(result) {
         if (result === false || result === target.name) return;
         var idx = snapshotActionIndex(context);
@@ -2708,7 +2710,7 @@ function onStartVm(idx) {
         var pad = function(n) { return n < 10 ? '0' + n : '' + n; };
         var defaultName = now.getFullYear() + '-' + pad(now.getMonth()+1) + '-' + pad(now.getDate()) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
         return showModal(startingSelection ? 'New Branch for ' + vm.name : 'New Branch', 'A new branch will be created from ' + parentName + '. Branches are independent working copies \u2014 changes in one branch don\u2019t affect others or modify the base snapshot.', 'Boot', {
-            confirmClass: 'primary', input: { label: 'Branch name:', value: defaultName }
+            confirmClass: 'primary', input: { label: 'Branch name', value: defaultName }
         }).then(function(result) {
             if (result === false) return;
             var currentIdx = vmIndexById(id);
@@ -2876,7 +2878,7 @@ document.querySelectorAll(fittedDialogs + ' .modal-form-body > *').forEach(el =>
 
 function reportMinSize() {
     if (gridMode) return;
-    const header = document.querySelector('.library-bar').offsetHeight +
+    const header = document.querySelector('.library-bar').offsetHeight + document.getElementById('net-strip').offsetHeight +
         document.querySelector('.vm-columns').offsetHeight + (hostBridge.isMac ? 8 : 0);
     const tenth = grid.childElementCount > 10 && grid.children[9];
     let height = header + (tenth ? tenth.offsetTop + tenth.offsetHeight : grid.offsetHeight);

@@ -423,6 +423,8 @@ static int send_tagged_cmd(SOCKET s, AgentConn *conn, VmInstance *vm,
 
 /* ---- Persistent connection thread ---- */
 
+#define AGENT_LEAVES_AFTER_SHUTDOWN_MS 10000
+
 static DWORD WINAPI agent_thread_proc(LPVOID param)
 {
     AgentConn *conn = (AgentConn *)param;
@@ -455,6 +457,13 @@ static DWORD WINAPI agent_thread_proc(LPVOID param)
         if (n <= 0 || strcmp(buf, "hello") != 0) {
             closesocket(s);
             conn->sock = INVALID_SOCKET;
+            continue;
+        }
+
+        if (vm->shutdown_requested && GetTickCount64() - vm->shutdown_time < AGENT_LEAVES_AFTER_SHUTDOWN_MS) {
+            closesocket(s);
+            conn->sock = INVALID_SOCKET;
+            Sleep(500);
             continue;
         }
 

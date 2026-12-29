@@ -922,6 +922,8 @@ tr.selected td { background: #1a3a5a; }
     flex-shrink: 0;
 }
 #edit-vm-overlay .modal { max-width: 480px; }
+#edit-vm-overlay .form-grid { gap: 8px 12px; }
+#edit-vm-overlay .form-grid label { text-align: left; font-weight: 500; color: #d1d3da; }
 .modal-form-body {
     min-height: 0;
     overflow-y: auto;

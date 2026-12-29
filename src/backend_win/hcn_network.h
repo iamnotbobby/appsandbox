@@ -27,6 +27,8 @@ void hcn_cleanup(void);
    Call once at startup, before any VMs are started. */
 void hcn_cleanup_stale_networks(void);
 
+#define HCN_NAT_ADAPTER L"vEthernet (AppSandboxNAT)"
+
 /* Create a NAT network. Returns S_OK on success.
    network_id: output GUID for the created network.
 
@@ -54,7 +56,8 @@ HRESULT hcn_prepare_external_network(GUID *network_id, const wchar_t *adapter_na
            Internal and External networks (which always use DHCP). */
 HRESULT hcn_create_endpoint(const GUID *network_id, GUID *endpoint_id,
                             wchar_t *endpoint_guid_str, size_t str_len,
-                            const char *nat_ip, const wchar_t *mac_address);
+                            const char *nat_ip, const wchar_t *mac_address,
+                            const wchar_t *creator);
 
 /* Delete a network by GUID. */
 ASB_API HRESULT hcn_delete_network(const GUID *network_id);

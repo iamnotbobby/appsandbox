@@ -11,6 +11,7 @@
 #include "asb_core.h"
 #include "asb_events.h"
 #include "agent_version.h"
+#include "net_ui.h"
 #include "api_contract.h"
 #include "api_json.h"
 #include "headless.h"
@@ -631,6 +632,7 @@ static void send_full_state(void)
     asb_api_append_network_choices(&jb);
     jb_object_end(&jb);
     webview2_post(buf);
+    net_ui_send_state();
 }
 
 /* ---- UI logging ---- */
@@ -1425,6 +1427,7 @@ static void tray_show_menu(HWND hwnd)
     }
     if (!count) tray_append(menu, 0, L"No sandboxes", MF_GRAYED);
     tray_append(menu, 0, NULL, MF_SEPARATOR);
+    net_ui_tray(menu, &mi, tray_append);
     tray_append(menu, TRAY_CMD_EXIT, L"Exit", 0);
 
     GetCursorPos(&pt);
@@ -1449,6 +1452,7 @@ static void tray_show_menu(HWND hwnd)
         post_vm_menu_action(id, L"start");
     } else if (cmd >= TRAY_CMD_GRID && cmd <= TRAY_CMD_GRID + grid.count) {
         ui_show_grid(cmd == TRAY_CMD_GRID ? NULL : grid.monitors[cmd - TRAY_CMD_GRID - 1],0);
+    } else if (net_ui_tray_command(cmd)) {
     } else if (cmd == TRAY_CMD_EXIT) {
         if (confirm_shutdown(hwnd, 0, TRUE, FALSE)) DestroyWindow(hwnd);
     } else if (cmd >= TRAY_CMD_SHUTDOWN_BASE) {
@@ -1505,6 +1509,7 @@ static void handle_webview2_message(const wchar_t *json)
             return;
         }
         g_prereq_ok = TRUE;
+        net_ui_init(g_hwnd_main);
         asb_init();
         if (!asb_api_start(g_hInstance, g_hwnd_main))
             ui_show_alert(L"The local API could not start. See headless.log for details.");
@@ -1878,6 +1883,7 @@ static void handle_webview2_message(const wchar_t *json)
             asb_snap_rename(asb_vm_get(vi), si, bi, new_name);
             send_vm_list();
         }
+    } else if (net_ui_action(action, json)) {
     } else if (wcscmp(action, L"enableFeature") == 0) {
         HANDLE h = CreateThread(NULL, 0, enable_feature_thread, NULL, 0, NULL);
         if (h) CloseHandle(h);
@@ -2182,6 +2188,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ASB_API_REQUEST:
         return asb_api_dispatch((void *)lp);
 
+    case WM_NETGATE_CHANGED:
+        net_ui_refresh();
+        return 0;
+
     case WM_ASB_API_SHUTDOWN:
         DestroyWindow(hwnd);
         return 0;
@@ -2192,6 +2202,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         reconcile_displays();
         send_vm_list();
         send_templates();
+        net_ui_send_state();
         return 0;
 
     case WM_VM_AGENT_STATUS:
@@ -2206,7 +2217,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     ui_log(L"Agent online - switching \"%s\" from RDP to IDD.", inst->name);
                     safe_destroy_rdp(i);
                     do_connect_idd(i, NULL);
-                } else if (!g_idd_displays[i] && !inst->shutdown_requested) {
+                } else if (!vm_display_idd_is_active(g_idd_displays[i]) && !inst->shutdown_requested) {
                     do_connect_idd(i, NULL);
                 }
                 break;
@@ -2339,6 +2350,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             /* Feature enabled, no reboot needed - initialize now */
             g_prereq_ok = TRUE;
             webview2_post(L"{\"type\":\"prereqResult\",\"ok\":true,\"reboot\":false}");
+            net_ui_init(g_hwnd_main);
             asb_init();
             if (!asb_api_start(g_hInstance, g_hwnd_main))
                 ui_show_alert(L"The local API could not start. See headless.log for details.");
@@ -2440,6 +2452,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         asb_events_unsubscribe(g_core_subscription);
         g_core_subscription = 0;
         tray_remove();
+        net_ui_destroy();
         webview2_cleanup();
         for (i = 0; i < ASB_MAX_VMS; i++) {
             safe_destroy_rdp(i);

@@ -12,6 +12,8 @@
 #include "asb_core.h"
 #include "asb_events.h"
 #include "agent_version.h"
+#include "netgate.h"
+#include "inspect.h"
 #include "api_contract.h"
 #include "api_json.h"
 #include "headless_vm.h"
@@ -1283,6 +1285,8 @@ ASB_API void asb_vm_cleanup_network(VmInstance *vm)
     if (!another_vm_uses_network_mode(vm, vm->network_mode))
         hcn_delete_network(&vm->network_id);
     vm->network_cleaned = TRUE;
+    inspect_vm_stopped(vm->unique_id);
+    if (vm->network_mode == NET_NAT) netgate_vm_stopped(vm->unique_id, vm->nat_ip);
 }
 
 static HRESULT ensure_vm_mac_address(VmInstance *vm)
@@ -1362,14 +1366,15 @@ static BOOL allocate_nat_ip(VmInstance *vm)
 static HRESULT try_endpoint_with_retry(const GUID *net_id, GUID *ep_id,
                                        wchar_t *ep_guid_str, size_t str_len,
                                        char *nat_ip, size_t nat_ip_size,
-                                       BOOL is_nat, const wchar_t *mac_address)
+                                       BOOL is_nat, const wchar_t *mac_address,
+                                       const wchar_t *creator)
 {
     HRESULT hr;
     int retry;
 
     hr = hcn_create_endpoint(net_id, ep_id, ep_guid_str, str_len,
                               (is_nat && nat_ip && nat_ip[0]) ? nat_ip : NULL,
-                              mac_address);
+                              mac_address, creator);
     if (SUCCEEDED(hr) || !is_nat || !nat_ip || !nat_ip[0]) return hr;
 
     asb_log(L"Endpoint failed for %S, trying next IP...", nat_ip);
@@ -1379,7 +1384,7 @@ static HRESULT try_endpoint_with_retry(const GUID *net_id, GUID *ep_id,
         sprintf_s(nat_ip, nat_ip_size, "%d.%d.%d.%d", a, b, c, d + 1);
         asb_log(L"Retrying with %S...", nat_ip);
         hr = hcn_create_endpoint(net_id, ep_id, ep_guid_str, str_len, nat_ip,
-                                  mac_address);
+                                  mac_address, creator);
         if (SUCCEEDED(hr)) return hr;
     }
     return hr;
@@ -1391,6 +1396,7 @@ static HRESULT connect_vm_network(VmInstance *vm, VmConfig *config,
 {
     int mode = config->network_mode;
     HRESULT hr;
+    wchar_t creator[37] = L"";
     if (mode == NET_NONE) return S_OK;
     if (!vm) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
@@ -1405,12 +1411,14 @@ static HRESULT connect_vm_network(VmInstance *vm, VmConfig *config,
     case NET_EXTERNAL: hr = hcn_prepare_external_network(network_id, vm->net_adapter); break;
     default:           return E_INVALIDARG;
     }
+    if (SUCCEEDED(hr) && mode == NET_NAT && !netgate_vm_starting(vm->unique_id, creator))
+        hr = HRESULT_FROM_WIN32(ERROR_ACCESS_DISABLED_BY_POLICY);
     if (SUCCEEDED(hr)) {
         hr = try_endpoint_with_retry(network_id, endpoint_id, endpoint_guid, 64,
                                     vm->nat_ip, sizeof(vm->nat_ip), mode == NET_NAT,
-                                    config->mac_address);
+                                    config->mac_address, creator);
         if (SUCCEEDED(hr)) {
-            if (mode == NET_NAT) save_vm_list();
+            if (mode == NET_NAT) { netgate_vm_address(vm->unique_id, vm->nat_ip); save_vm_list(); }
             return hr;
         }
     }
@@ -2553,6 +2561,8 @@ ASB_API HRESULT asb_init(void)
         /* Tear down any stale networks from a previous run. Must happen
            before any VM is started so we don't delete a live network. */
         hcn_cleanup_stale_networks();
+        netgate_start(hcn_nat_subnet_base());
+        inspect_init();
     }
 
     gpu_enumerate(&g_gpu_list);
@@ -2604,6 +2614,8 @@ ASB_API void asb_cleanup(void)
 
     hcs_cleanup(FALSE);
     usb_device_cleanup();
+    inspect_shutdown();
+    netgate_stop();
     hcn_cleanup();
     asb_clipboard_temp_shutdown();
     DeleteCriticalSection(&g_cs);
@@ -3685,7 +3697,9 @@ static HRESULT delete_instance(AsbVm vm,BOOL template_resource)
 
 ASB_API HRESULT asb_vm_delete(AsbVm vm)
 {
-    return delete_instance(vm,FALSE);
+    const VmInstance *inst = vm_inst(vm); const UINT64 id = inst ? inst->unique_id : 0; HRESULT hr = delete_instance(vm,FALSE);
+    if (hr == S_OK) { netgate_vm_deleted(id); inspect_vm_deleted(id); }
+    return hr;
 }
 
 /* ---- VM Queries ---- */

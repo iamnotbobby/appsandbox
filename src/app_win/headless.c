@@ -2092,6 +2092,7 @@ static int handle_request(PHTTP_REQUEST req)
         if (verb == HttpVerbPOST && (!wcscmp(sub, L"shutdown") || !wcscmp(sub, L"stop"))) {
             DisplayEntry *entry = display_find(vm_id);
             if (entry) vm_display_idd_request_close(entry->disp);
+            if (g_gui_hwnd) ui_display_close(vm_id);
             if (!wcscmp(sub, L"shutdown")) send_hr(req->RequestId, "shutdown", nu, vm_id, asb_vm_shutdown(vm));
             else send_hr(req->RequestId, "stop", nu, vm_id, asb_vm_stop(vm));
             return 0;

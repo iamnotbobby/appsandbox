@@ -183,6 +183,10 @@
     <ClCompile Include="src\backend_win\usb_controller.c" />
     <ClCompile Include="src\backend_win\usb_device.c" />
     <ClCompile Include="src\backend_win\hcn_network.c" />
+    <ClCompile Include="src\backend_win\netgate.c" />
+    <ClCompile Include="src\backend_win\inspect.c" />
+    <ClCompile Include="src\backend_win\net_folder.c" />
+    <ClCompile Include="src\backend_win\net_dns.c" />
     <ClCompile Include="src\backend_win\gpu_enum.c" />
     <ClCompile Include="src\backend_win\gpu_delivery.c" />
     <ClCompile Include="src\backend_win\cuda_update.c" />
@@ -197,6 +201,7 @@
     <ClCompile Include="src\backend_win\vm_agent.c" />
     <ClCompile Include="src\backend_win\prereq.c" />
     <ClCompile Include="src\backend_win\vm_ssh_proxy.c" />
+    <ClCompile Include="src\backend_win\net_lan.c" />
     <ClCompile Include="src\backend_win\vm_clipboard.c" />
     <ClCompile Include="src\backend_win\clipboard_file.c" />
     <ClCompile Include="tools\transport\asb_clipboard_temp.c" />
@@ -231,6 +236,7 @@
     <ClInclude Include="src\backend_win\vm_agent.h" />
     <ClInclude Include="src\backend_win\prereq.h" />
     <ClInclude Include="src\backend_win\vm_ssh_proxy.h" />
+    <ClInclude Include="src\backend_win\net_lan.h" />
     <ClInclude Include="src\backend_win\vm_clipboard.h" />
     <ClInclude Include="src\backend_win\clipboard_file.h" />
     <ClInclude Include="tools\transport\asb_clipboard_temp.h" />

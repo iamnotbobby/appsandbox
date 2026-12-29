@@ -929,7 +929,8 @@ static BOOL wait_for_file_available(const wchar_t *path, int timeout_ms)
    ARM64, older CPUs, or hosts without nesting support the feature is absent and
    HcsCreateComputeSystem would otherwise reject the document. Probed once and
    cached: -1 = not probed, 0 = unsupported, 1 = supported. */
-static int g_nested_virt = -1;
+enum { NESTED_VIRT_NEVER_OFFERED = 0 };
+static int g_nested_virt = NESTED_VIRT_NEVER_OFFERED;
 
 static BOOL hcs_nested_virt_supported(void)
 {
